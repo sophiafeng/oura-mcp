@@ -1,28 +1,29 @@
 # oura_server.py  (pip install -r requirements.txt)
 # MCP server for Oura data.
 #   Local (Claude Desktop, stdio):   python oura_server.py
-#   Remote (HTTP + OAuth, e.g. Fly): set PUBLIC_URL and MCP_PASSWORD, then run the same file.
+#   Remote (HTTP + OAuth, e.g. Fly): set PUBLIC_URL and ALLOWED_OURA_USER_ID, then run the same file.
 # Reads Oura tokens from OURA_TOKEN_FILE (default ~/.oura_tokens.json) and refreshes on 401.
 import os, json, asyncio, datetime as dt, httpx
 from pathlib import Path
-from mcp.server.fastmcp import FastMCP
-from mcp.server.fastmcp.exceptions import ToolError
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 
 TOKEN_FILE = Path(os.environ.get("OURA_TOKEN_FILE", Path.home() / ".oura_tokens.json"))
 API = "https://api.ouraring.com/v2/usercollection"
 PUBLIC_URL = os.environ.get("PUBLIC_URL", "").rstrip("/")  # set => remote mode
 TIMEOUT = 30
-SIGNED_OUT = ("The Oura sign-in has expired or was revoked. Sign in to Oura again "
-              "(run oura_auth.py) and update the stored tokens.")
+SIGNED_OUT = ("The Oura sign-in has expired or was revoked. Sign in to Oura again: "
+              + ("disconnect and reconnect this connector in Claude." if PUBLIC_URL
+                 else "run oura_auth.py."))
 
 if PUBLIC_URL:
     from remote_auth import build_auth
-    provider, auth_settings = build_auth(PUBLIC_URL)
-    mcp = FastMCP("oura", auth_server_provider=provider, auth=auth_settings,
-                  host="0.0.0.0", port=int(os.environ.get("PORT", "8080")))
+    # Signing in with Oura also hands us fresh Oura tokens; store them like a refresh would.
+    provider, auth_settings = build_auth(PUBLIC_URL, lambda tokens: store_tokens(tokens))
+    mcp = MCPServer("oura", auth_server_provider=provider, auth=auth_settings)
     provider.install_routes(mcp)
 else:
-    mcp = FastMCP("oura")
+    mcp = MCPServer("oura")
 
 _refresh_lock = asyncio.Lock()
 
@@ -39,6 +40,11 @@ def save(t):
     tmp = TOKEN_FILE.with_suffix(".tmp")
     tmp.write_text(json.dumps(t, indent=2)); tmp.chmod(0o600)
     tmp.replace(TOKEN_FILE)
+
+async def store_tokens(t):
+    # Under the refresh lock, so a refresh in flight cannot overwrite the new sign-in's tokens.
+    async with _refresh_lock:
+        save(t)
 
 class OuraError(ToolError):
     """An Oura problem explained in plain words, shown to Claude instead of a stack trace."""
@@ -88,7 +94,8 @@ async def fetch(path, **params):
         if _missing_scope(r) or r.status_code == 403:
             raise OuraError(f"Oura refused access to '{path}': the Oura sign-in doesn't include the "
                             "permission (scope) for this data, or it needs an active Oura membership. "
-                            "Sign in to Oura again with that scope added.")
+                            "Sign in to Oura again with that scope added"
+                            + (" (reconnect this connector in Claude)." if PUBLIC_URL else "."))
         if r.status_code == 401:
             raise OuraError(SIGNED_OUT)
         if r.status_code == 429:
@@ -215,4 +222,7 @@ async def get_stress(start_date: str, end_date: str) -> list:
 
 if __name__ == "__main__":
     seed_tokens()
-    mcp.run(transport="streamable-http" if PUBLIC_URL else "stdio")
+    if PUBLIC_URL:
+        mcp.run(transport="streamable-http", host="0.0.0.0", port=int(os.environ.get("PORT", "8080")))
+    else:
+        mcp.run(transport="stdio")

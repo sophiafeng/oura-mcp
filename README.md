@@ -14,7 +14,8 @@ It runs two ways from the same code:
 
 - **Local:** Claude Desktop starts it on your Mac. No hosting, no extra sign-in.
 - **Remote:** hosted on [Fly.io](https://fly.io) and added to Claude as a custom connector, so it
-  works on the web and in the mobile app too. A sign-in page protects it.
+  works on the web and in the mobile app too. You connect by signing in with Oura, and only your
+  own Oura account (by user ID) is let in.
 
 ## Tools
 
@@ -44,9 +45,10 @@ Claude ──HTTPS /mcp──▶ remote_auth.py ──▶ oura_server.py ──�
   refreshes them when they expire. Oura refresh tokens work **once**, so refreshes are serialized.
   Only one copy of the server should ever hold a given set of tokens.
 - **`remote_auth.py`**: remote mode only. The MCP SDK provides the standard OAuth endpoints; this
-  file adds a password page, hashed token storage and a per-IP lockout. Sign-in codes can only go
-  to Claude's own callback address.
-- **`oura_auth.py`**: a one-time Oura sign-in that saves your tokens to `~/.oura_tokens.json`.
+  file adds "sign in with Oura" limited to one allowed Oura user ID, and hashed token storage.
+  Sign-in codes can only go to Claude's own callback address.
+- **`oura_auth.py`**: a one-time Oura sign-in for local mode. It saves your tokens to
+  `~/.oura_tokens.json` and prints your Oura user ID.
 - **`with-oura-creds.sh`**: reads your Oura app credentials from the macOS Keychain and passes
   them to a command, so they never sit in a file or config.
 
@@ -58,8 +60,10 @@ You need Python 3.10+ and an Oura Ring with an account.
 
 At [developer.ouraring.com](https://developer.ouraring.com), create an application:
 
-- Redirect URI: `http://localhost:8080/callback`
-- Scopes: at least `daily`, `heartrate` and `workout`; add `stress` and `spo2` for those tools
+- Redirect URIs: `http://localhost:8080/callback`, plus `https://<app-name>.fly.dev/oura/callback`
+  if you will host it remotely
+- Scopes: `personal`, `daily`, `heartrate`, `workout`, `stress` and `spo2` (`personal` lets the
+  server read your user ID; each tool's scope is listed above)
 
 (Oura retired personal access tokens in December 2025, so an OAuth app is required.)
 
@@ -85,9 +89,10 @@ security add-generic-password -U -s oura-mcp -a client_secret -w
 ./with-oura-creds.sh .venv/bin/python oura_auth.py
 ```
 
-Your browser opens Oura's consent page. To request more scopes, set them first, using the
-names your Oura app lists:
-`OURA_SCOPES="daily heartrate workout stress spo2" ./with-oura-creds.sh .venv/bin/python oura_auth.py`.
+Your browser opens Oura's consent page and asks for `personal daily heartrate workout stress spo2`.
+To ask for a different set, use the names your Oura app lists:
+`OURA_SCOPES="daily heartrate workout" ./with-oura-creds.sh .venv/bin/python oura_auth.py`.
+It prints your Oura user ID; note it if you will host the server remotely.
 
 ### 5. Check it works
 
@@ -121,21 +126,33 @@ values stay out of your shell history):
 | Secret | Value |
 |---|---|
 | `OURA_CLIENT_ID`, `OURA_CLIENT_SECRET` | Your Oura app credentials |
-| `MCP_PASSWORD` | A long password for the connector's sign-in page (12+ characters) |
-| `OURA_TOKENS_SEED` | The contents of `~/.oura_tokens.json`, once, to seed the server's disk |
+| `ALLOWED_OURA_USER_ID` | Your Oura user ID (printed by `oura_auth.py`; the "not allowed" page also shows the ID of whoever signed in) |
 
-Then deploy and remove the seed:
+Optional: `OURA_SCOPES` (default `personal daily heartrate workout stress spo2`) and
+`ALLOWED_REDIRECT_URIS` (default: Claude's connector callbacks). Then deploy:
 
 ```bash
 fly deploy --ha=false
-fly secrets unset OURA_TOKENS_SEED
 ```
 
 `--ha=false` keeps it to one machine, since a second machine would hold its own copy of the
 single-use tokens. The machine sleeps when idle and wakes on the next request.
 
-Finally, in Claude go to **Settings → Connectors → Add custom connector**, enter
-`https://<app-name>.fly.dev/mcp`, and sign in with your `MCP_PASSWORD`.
+Finally, in Claude go to **Settings → Connectors → Add custom connector** and enter
+`https://<app-name>.fly.dev/mcp`. Claude sends you to Oura's sign-in page. After you allow
+access, the server checks your Oura user ID, saves the Oura tokens from that sign-in to its disk,
+and lets Claude in. To re-link Oura later (for example to add a scope), just reconnect the
+connector; there is no token copying step.
+
+How the remote sign-in works:
+
+1. Claude registers itself (only Claude's callback addresses are accepted) and opens `/authorize`.
+2. The server sends the browser to `/oura/start`, which sets a short-lived cookie tying the
+   sign-in to that browser, then on to Oura's consent page.
+3. Oura redirects to `/oura/callback`. The server checks the state and the cookie, trades the code
+   for Oura tokens, reads `personal_info`, and compares the user ID with `ALLOWED_OURA_USER_ID`.
+4. On a match, Claude gets a one-time code; MCP tokens are stored only as hashes and rotate on
+   refresh. Any other Oura account gets an error page, and nothing is saved.
 
 > Once the remote server holds your tokens, remove the local entry from Claude Desktop. The
 > connector works there too, and two copies refreshing the same tokens will break each other.
@@ -148,13 +165,13 @@ Finally, in Claude go to **Settings → Connectors → Add custom connector**, e
 ```
 
 The tests run offline against a fake Oura API, so they need no credentials. They cover the
-sign-in flow, lockout, token rotation, refresh safety, pagination, error messages and every
-tool's output. GitHub Actions runs them on every push and pull request.
+Oura sign-in and user ID allowlist, token rotation, refresh safety, pagination, error messages
+and every tool's output. GitHub Actions runs them on every push and pull request.
 
 ## Limitations
 
-- **Single user.** One set of Oura tokens and one connector password. There are no accounts.
-- **Pinned to `mcp` 1.x.** Version 2 renamed `FastMCP` to `MCPServer`, and an upgrade is planned.
+- **Single user.** One set of Oura tokens and one allowed Oura account. There are no accounts.
+- **Uses `mcp` 2.x** (`MCPServer`).
 - **macOS-centric local setup** (the Keychain wrapper). On other systems, export
   `OURA_CLIENT_ID` and `OURA_CLIENT_SECRET` yourself.
 

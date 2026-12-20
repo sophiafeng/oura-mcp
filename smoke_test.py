@@ -10,5 +10,5 @@ async def main():
         print("tools:",[t.name for t in (await s.list_tools()).tools])
         e=dt.date.today(); b=e-dt.timedelta(days=7)
         res=await s.call_tool("get_sleep",{"start_date":str(b),"end_date":str(e)})
-        print("isError:",res.isError); [print(c.text) for c in res.content]
+        print("is_error:",res.is_error); [print(c.text) for c in res.content]
 asyncio.run(main())

@@ -176,3 +176,10 @@ async def test_workouts_stress_spo2_shapes(oura):
     assert (await oura_server.get_workouts("2026-12-19", "2026-12-19"))[0]["distance_m"] == 1100
     assert (await oura_server.get_stress("2026-12-19", "2026-12-19"))[0]["stress_high_min"] == 60
     assert (await oura_server.get_spo2("2026-12-19", "2026-12-19"))[0]["spo2_avg_pct"] == 97.1
+
+
+async def test_store_tokens_replaces_saved_tokens(oura):
+    """Remote sign-in hands over fresh Oura tokens; they become the ones used and refreshed."""
+    await oura_server.store_tokens({"access_token": "from-signin", "refresh_token": "r-signin"})
+    assert json.loads(oura_server.TOKEN_FILE.read_text())["access_token"] == "from-signin"
+    assert oura_server.TOKEN_FILE.stat().st_mode & 0o777 == 0o600

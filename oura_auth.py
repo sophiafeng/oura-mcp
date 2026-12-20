@@ -1,6 +1,7 @@
 # oura_auth.py  (pip install httpx)
 # One-time OAuth sign-in: opens Oura's allow page, catches the code at
-# localhost:8080/callback, trades it for tokens, saves them to ~/.oura_tokens.json
+# localhost:8080/callback, trades it for tokens, saves them to ~/.oura_tokens.json,
+# and prints your Oura user ID (the value for ALLOWED_OURA_USER_ID in remote mode).
 import os, json, secrets, webbrowser, urllib.parse, httpx
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
@@ -9,7 +10,7 @@ CLIENT_ID = os.environ["OURA_CLIENT_ID"]
 CLIENT_SECRET = os.environ["OURA_CLIENT_SECRET"]
 REDIRECT = "http://localhost:8080/callback"
 # Use the scope names exactly as Oura's developer page lists them for your app
-SCOPES = os.environ.get("OURA_SCOPES", "daily heartrate workout")
+SCOPES = os.environ.get("OURA_SCOPES", "personal daily heartrate workout stress spo2")
 TOKEN_FILE = Path.home() / ".oura_tokens.json"
 STATE = secrets.token_urlsafe(16)
 result = {}
@@ -42,3 +43,9 @@ r.raise_for_status()
 TOKEN_FILE.write_text(json.dumps(r.json(), indent=2))
 TOKEN_FILE.chmod(0o600)
 print(f"Saved tokens to {TOKEN_FILE}")
+me = httpx.get("https://api.ouraring.com/v2/usercollection/personal_info",
+               headers={"Authorization": f"Bearer {r.json()['access_token']}"})
+if me.status_code == 200:
+    print(f"Your Oura user ID: {me.json()['id']}")
+else:
+    print("Could not read your Oura user ID (was the 'personal' permission allowed?)")
