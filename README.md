@@ -2,6 +2,9 @@
 
 [![tests](https://github.com/sophiafeng/oura-mcp/actions/workflows/tests.yml/badge.svg)](https://github.com/sophiafeng/oura-mcp/actions/workflows/tests.yml)
 
+> **Unofficial.** This is an independent hobby project. It is not affiliated with, endorsed by
+> or supported by Oura. "Oura" is a trademark of Oura Health Oy.
+
 Ask Claude about your Oura Ring data: *"How did I sleep this week?"*, *"Did my workouts affect my
 readiness?"*, *"What was my resting heart rate last night?"*
 
