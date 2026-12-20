@@ -1,0 +1,14 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Personal / deployment-specific (see fly.example.toml)
+fly.toml
+setup-notes.md
+
+# Never commit tokens or local state
+*.tokens.json
+.oura_tokens.json
+auth_state.json
+.env

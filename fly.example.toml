@@ -1,0 +1,26 @@
+app = "your-app-name"
+primary_region = "sjc"
+
+[env]
+  PUBLIC_URL = "https://your-app-name.fly.dev"
+
+[mounts]
+  source = "oura_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [[http_service.checks]]
+    path = "/healthz"
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "10s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"
