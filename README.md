@@ -19,7 +19,8 @@ It runs in two modes from the same code:
 | `remote_auth.py` | Single-user OAuth provider for remote mode: password page, token storage (hashed), lockout. |
 | `oura_auth.py` | One-time Oura OAuth sign-in; saves tokens to `~/.oura_tokens.json`. |
 | `with-oura-creds.sh` | Reads the Oura client ID/secret from the macOS Keychain and runs a command with them. |
-| `smoke_test.py` | Starts the local server like Claude Desktop would and calls `get_sleep`. |
+| `smoke_test.py` | Starts the local server like Claude Desktop would and calls `get_sleep` (uses real Oura data). |
+| `tests/` | Automated offline tests, run in CI by `.github/workflows/tests.yml`. |
 | `Dockerfile`, `fly.example.toml` | Deployment to Fly.io. Copy `fly.example.toml` to `fly.toml` and set your app name. |
 
 ## Setup
@@ -36,6 +37,15 @@ It runs in two modes from the same code:
    ```
 4. Sign in to Oura: `./with-oura-creds.sh .venv/bin/python oura_auth.py`
 5. Check it works: `.venv/bin/python smoke_test.py`
+
+### Tests
+
+Offline tests (Oura's API is faked) cover sign-in, lockout, token rotation and Oura token refresh.
+They run on every push via GitHub Actions.
+
+```bash
+.venv/bin/pip install -r requirements-dev.txt && .venv/bin/pytest
+```
 
 ### Remote (Fly.io)
 

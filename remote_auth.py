@@ -18,6 +18,7 @@ PENDING_TTL = 10 * 60
 MAX_CLIENTS = 20
 LOCK_AFTER, LOCK_SECONDS = 5, 15 * 60   # per client IP
 MAX_TRACKED_IPS = 10_000
+FAIL_DELAY = 1.0   # seconds to wait after a wrong password (slows guessing)
 # Where a sign-in may send its authorization code. Claude's connector callback by default.
 DEFAULT_REDIRECTS = "https://claude.ai/api/mcp/auth_callback,https://claude.com/api/mcp/auth_callback"
 SECURITY_HEADERS = {"X-Frame-Options": "DENY", "Content-Security-Policy": "frame-ancestors 'none'",
@@ -140,7 +141,7 @@ class SingleUserProvider:
                 return self._page(req, "Too many wrong attempts. Try again in a few minutes.", 429)
             if not hmac.compare_digest(pw.encode(), self.password.encode()):
                 self._record_failure(ip, now)
-                await asyncio.sleep(1)
+                await asyncio.sleep(FAIL_DELAY)
                 return self._page(req, "Wrong password.", 401)
             self.attempts.pop(ip, None)
             client_id, params, _ = self.pending.pop(req)
