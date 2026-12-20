@@ -32,6 +32,8 @@ It runs two ways from the same code:
 | `get_heart_rate` | Per day: min, average, max and lowest resting bpm | `heartrate` |
 | `get_stress` | Minutes of high stress and high recovery, day summary | `stress` |
 | `get_spo2` | Nightly average blood oxygen, breathing disturbance index | `spo2` |
+| `get_temperature` | Nightly body temperature deviation and trend vs your baseline (°C) | `daily` |
+| `get_tags` | Tags you log in the Oura app, with times and comments | `tag` |
 
 Every tool takes `start_date` and `end_date` as `YYYY-MM-DD`. If Oura refuses (expired sign-in,
 missing scope, rate limit, outage), Claude gets a plain-language explanation instead of a stack trace.
@@ -65,7 +67,7 @@ At [developer.ouraring.com](https://developer.ouraring.com), create an applicati
 
 - Redirect URIs: `http://localhost:8080/callback`, plus `https://<app-name>.fly.dev/oura/callback`
   if you will host it remotely
-- Scopes: `personal`, `daily`, `heartrate`, `workout`, `stress` and `spo2` (`personal` lets the
+- Scopes: `personal`, `daily`, `heartrate`, `workout`, `stress`, `spo2` and `tag` (`personal` lets the
   server read your user ID; each tool's scope is listed above)
 
 (Oura retired personal access tokens in December 2025, so an OAuth app is required.)
@@ -92,7 +94,7 @@ security add-generic-password -U -s oura-mcp -a client_secret -w
 ./with-oura-creds.sh .venv/bin/python oura_auth.py
 ```
 
-Your browser opens Oura's consent page and asks for `personal daily heartrate workout stress spo2`.
+Your browser opens Oura's consent page and asks for `personal daily heartrate workout stress spo2 tag`.
 To ask for a different set, use the names your Oura app lists:
 `OURA_SCOPES="daily heartrate workout" ./with-oura-creds.sh .venv/bin/python oura_auth.py`.
 It prints your Oura user ID; note it if you will host the server remotely.
@@ -131,7 +133,7 @@ values stay out of your shell history):
 | `OURA_CLIENT_ID`, `OURA_CLIENT_SECRET` | Your Oura app credentials |
 | `ALLOWED_OURA_USER_ID` | Your Oura user ID (printed by `oura_auth.py`; the "not allowed" page also shows the ID of whoever signed in) |
 
-Optional: `OURA_SCOPES` (default `personal daily heartrate workout stress spo2`) and
+Optional: `OURA_SCOPES` (default `personal daily heartrate workout stress spo2 tag`) and
 `ALLOWED_REDIRECT_URIS` (default: Claude's connector callbacks). Then deploy:
 
 ```bash

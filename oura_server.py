@@ -151,6 +151,31 @@ async def get_readiness(start_date: str, end_date: str) -> list:
 
 
 @mcp.tool()
+async def get_temperature(start_date: str, end_date: str) -> list:
+    """Nightly body temperature vs your baseline, in °C: the deviation for each night and the
+    smoothed multi-day trend, plus Oura's body-temperature readiness contributor (0-100).
+    Useful for spotting illness or cycle-related shifts. Dates are YYYY-MM-DD."""
+    check_dates(start_date, end_date)
+    rows = await fetch("daily_readiness", start_date=start_date, end_date=end_date)
+    return [{"day": x["day"], "deviation_c": x.get("temperature_deviation"),
+             "trend_deviation_c": x.get("temperature_trend_deviation"),
+             "body_temperature_score": (x.get("contributors") or {}).get("body_temperature")}
+            for x in rows]
+
+
+@mcp.tool()
+async def get_tags(start_date: str, end_date: str) -> list:
+    """Tags logged in the Oura app (e.g. alcohol, caffeine, sickness, custom tags), with start/end
+    and any comment. Needs the Oura 'tag' scope. Dates are YYYY-MM-DD."""
+    check_dates(start_date, end_date)
+    rows = await fetch("enhanced_tag", start_date=start_date, end_date=end_date)
+    return [{"tag": x.get("custom_name") or x.get("tag_type_code"), "tag_type_code": x.get("tag_type_code"),
+             "start_day": x.get("start_day"), "end_day": x.get("end_day"),
+             "start_time": x.get("start_time"), "end_time": x.get("end_time"),
+             "comment": x.get("comment")} for x in rows]
+
+
+@mcp.tool()
 async def get_sleep_details(start_date: str, end_date: str) -> list:
     """Each sleep period: time in bed, total/deep/REM/light sleep (minutes), efficiency,
     lowest and average heart rate, average HRV. Dates are YYYY-MM-DD."""

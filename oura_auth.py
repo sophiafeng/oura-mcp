@@ -13,7 +13,7 @@ if not (CLIENT_ID and CLIENT_SECRET):
              "(on a Mac: ./with-oura-creds.sh .venv/bin/python oura_auth.py).")
 REDIRECT = "http://localhost:8080/callback"
 # Use the scope names exactly as Oura's developer page lists them for your app
-SCOPES = os.environ.get("OURA_SCOPES", "personal daily heartrate workout stress spo2")
+SCOPES = os.environ.get("OURA_SCOPES", "personal daily heartrate workout stress spo2 tag")
 TOKEN_FILE = Path.home() / ".oura_tokens.json"
 STATE = secrets.token_urlsafe(16)
 result = {}

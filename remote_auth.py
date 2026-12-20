@@ -24,7 +24,7 @@ MAX_PENDING = 100
 # Where a sign-in may send its authorization code. Claude's connector callback by default.
 DEFAULT_REDIRECTS = "https://claude.ai/api/mcp/auth_callback,https://claude.com/api/mcp/auth_callback"
 # "personal" lets us read the Oura user ID; the rest are what the tools read.
-DEFAULT_OURA_SCOPES = "personal daily heartrate workout stress spo2"
+DEFAULT_OURA_SCOPES = "personal daily heartrate workout stress spo2 tag"
 OURA_AUTHORIZE_URL = "https://cloud.ouraring.com/oauth/authorize"
 OURA_TOKEN_URL = "https://api.ouraring.com/oauth/token"
 OURA_PERSONAL_INFO_URL = "https://api.ouraring.com/v2/usercollection/personal_info"

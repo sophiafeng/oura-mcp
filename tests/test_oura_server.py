@@ -183,3 +183,20 @@ async def test_store_tokens_replaces_saved_tokens(oura):
     await oura_server.store_tokens({"access_token": "from-signin", "refresh_token": "r-signin"})
     assert json.loads(oura_server.TOKEN_FILE.read_text())["access_token"] == "from-signin"
     assert oura_server.TOKEN_FILE.stat().st_mode & 0o777 == 0o600
+
+
+async def test_temperature_from_readiness(oura):
+    route(oura, "daily_readiness", (200, {"data": [{"day": "2026-12-19", "score": 80,
+        "temperature_deviation": 0.31, "temperature_trend_deviation": 0.12,
+        "contributors": {"body_temperature": 88}}]}))
+    assert await oura_server.get_temperature("2026-12-19", "2026-12-19") == [
+        {"day": "2026-12-19", "deviation_c": 0.31, "trend_deviation_c": 0.12, "body_temperature_score": 88}]
+
+
+async def test_tags_prefer_custom_name(oura):
+    route(oura, "enhanced_tag", (200, {"data": [
+        {"tag_type_code": "tag_generic_alcohol", "start_day": "2026-12-19", "comment": "wine"},
+        {"tag_type_code": "custom", "custom_name": "Late dinner", "start_day": "2026-12-19"}]}))
+    rows = await oura_server.get_tags("2026-12-19", "2026-12-19")
+    assert [r["tag"] for r in rows] == ["tag_generic_alcohol", "Late dinner"]
+    assert rows[0]["comment"] == "wine"
