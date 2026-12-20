@@ -1,68 +1,167 @@
 # Oura MCP server
 
-A small [MCP](https://modelcontextprotocol.io) server that lets Claude read your Oura Ring data.
-It offers three tools: `get_steps`, `get_sleep` and `get_readiness` (each takes a `start_date`
-and `end_date` in `YYYY-MM-DD`).
+[![tests](https://github.com/sophiafeng/oura-mcp/actions/workflows/tests.yml/badge.svg)](https://github.com/sophiafeng/oura-mcp/actions/workflows/tests.yml)
 
-It runs in two modes from the same code:
+Ask Claude about your Oura Ring data: *"How did I sleep this week?"*, *"Did my workouts affect my
+readiness?"*, *"What was my resting heart rate last night?"*
 
-- **Local (stdio):** Claude Desktop starts it as a child process on your Mac.
-- **Remote (HTTPS + OAuth):** hosted on Fly.io and added to Claude as a custom connector, so it
-  works on web, desktop and mobile. A password page guards it; only Claude's OAuth callback may
-  receive sign-in codes.
+This is a small, personal [MCP](https://modelcontextprotocol.io) server in Python. It is built for
+**one person and their own ring**: you register your own Oura app, run your own copy, and your data
+goes only between Oura, your server and Claude. It's a learning-friendly example of the pattern,
+not a multi-user product.
 
-## Files
+It runs two ways from the same code:
 
-| File | Purpose |
-|---|---|
-| `oura_server.py` | The MCP server and its tools. Remote mode turns on when `PUBLIC_URL` is set. |
-| `remote_auth.py` | Single-user OAuth provider for remote mode: password page, token storage (hashed), lockout. |
-| `oura_auth.py` | One-time Oura OAuth sign-in; saves tokens to `~/.oura_tokens.json`. |
-| `with-oura-creds.sh` | Reads the Oura client ID/secret from the macOS Keychain and runs a command with them. |
-| `smoke_test.py` | Starts the local server like Claude Desktop would and calls `get_sleep` (uses real Oura data). |
-| `tests/` | Automated offline tests, run in CI by `.github/workflows/tests.yml`. |
-| `Dockerfile`, `fly.example.toml` | Deployment to Fly.io. Copy `fly.example.toml` to `fly.toml` and set your app name. |
+- **Local:** Claude Desktop starts it on your Mac. No hosting, no extra sign-in.
+- **Remote:** hosted on [Fly.io](https://fly.io) and added to Claude as a custom connector, so it
+  works on the web and in the mobile app too. A sign-in page protects it.
+
+## Tools
+
+| Tool | What it returns | Oura scope |
+|---|---|---|
+| `get_sleep` | Daily sleep score | `daily` |
+| `get_sleep_details` | Each sleep: total/deep/REM/light minutes, efficiency, heart rate, HRV, bedtimes | `daily` |
+| `get_readiness` | Daily readiness score | `daily` |
+| `get_steps` | Daily steps and activity score | `daily` |
+| `get_workouts` | Activity, intensity, calories, distance, start and end | `workout` |
+| `get_heart_rate` | Per day: min, average, max and lowest resting bpm | `heartrate` |
+| `get_stress` | Minutes of high stress and high recovery, day summary | `stress` |
+| `get_spo2` | Nightly average blood oxygen, breathing disturbance index | `spo2` |
+
+Every tool takes `start_date` and `end_date` as `YYYY-MM-DD`. If Oura refuses (expired sign-in,
+missing scope, rate limit, outage), Claude gets a plain-language explanation instead of a stack trace.
+
+## How it works
+
+```
+Claude ──HTTPS /mcp──▶ remote_auth.py ──▶ oura_server.py ──▶ Oura API v2
+        (sign-in)       checks token       tools, token
+                                           refresh
+```
+
+- **`oura_server.py`**: the MCP server and its tools. It reads your Oura tokens from a file and
+  refreshes them when they expire. Oura refresh tokens work **once**, so refreshes are serialized.
+  Only one copy of the server should ever hold a given set of tokens.
+- **`remote_auth.py`**: remote mode only. The MCP SDK provides the standard OAuth endpoints; this
+  file adds a password page, hashed token storage and a per-IP lockout. Sign-in codes can only go
+  to Claude's own callback address.
+- **`oura_auth.py`**: a one-time Oura sign-in that saves your tokens to `~/.oura_tokens.json`.
+- **`with-oura-creds.sh`**: reads your Oura app credentials from the macOS Keychain and passes
+  them to a command, so they never sit in a file or config.
 
 ## Setup
 
-1. Register an app at developer.ouraring.com with redirect URI `http://localhost:8080/callback`.
-2. Python 3.10+:
-   ```bash
-   python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-   ```
-3. Store credentials in the Keychain (each command prompts; nothing is echoed):
-   ```bash
-   security add-generic-password -U -s oura-mcp -a client_id -w
-   security add-generic-password -U -s oura-mcp -a client_secret -w
-   ```
-4. Sign in to Oura: `./with-oura-creds.sh .venv/bin/python oura_auth.py`
-5. Check it works: `.venv/bin/python smoke_test.py`
+You need Python 3.10+ and an Oura Ring with an account.
 
-### Tests
+### 1. Register an Oura app
 
-Offline tests (Oura's API is faked) cover sign-in, lockout, token rotation and Oura token refresh.
-They run on every push via GitHub Actions.
+At [developer.ouraring.com](https://developer.ouraring.com), create an application:
+
+- Redirect URI: `http://localhost:8080/callback`
+- Scopes: at least `daily`, `heartrate` and `workout`; add `stress` and `spo2` for those tools
+
+(Oura retired personal access tokens in December 2025, so an OAuth app is required.)
+
+### 2. Install
 
 ```bash
-.venv/bin/pip install -r requirements-dev.txt && .venv/bin/pytest
+git clone https://github.com/sophiafeng/oura-mcp && cd oura-mcp
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 ```
 
-### Remote (Fly.io)
+### 3. Store your Oura app credentials in the Keychain
+
+Each command prompts for the value, and nothing is echoed to the screen:
 
 ```bash
-cp fly.example.toml fly.toml   # set app name and PUBLIC_URL
-fly apps create <app-name> && fly volumes create oura_data -r sjc -s 1 -y
-# Set secrets: OURA_CLIENT_ID, OURA_CLIENT_SECRET, MCP_PASSWORD (12+ chars), and once,
-# OURA_TOKENS_SEED (contents of ~/.oura_tokens.json) to seed the volume. Then:
+security add-generic-password -U -s oura-mcp -a client_id -w
+security add-generic-password -U -s oura-mcp -a client_secret -w
+```
+
+### 4. Sign in to Oura
+
+```bash
+./with-oura-creds.sh .venv/bin/python oura_auth.py
+```
+
+Your browser opens Oura's consent page. To request more scopes, set them first, using the
+names your Oura app lists:
+`OURA_SCOPES="daily heartrate workout stress spo2" ./with-oura-creds.sh .venv/bin/python oura_auth.py`.
+
+### 5. Check it works
+
+```bash
+.venv/bin/python smoke_test.py
+```
+
+## Use it locally with Claude Desktop
+
+Add this to `~/Library/Application Support/Claude/claude_desktop_config.json` under
+`mcpServers` (use absolute paths), then restart Claude Desktop:
+
+```json
+"oura": {
+  "command": "/path/to/oura-mcp/with-oura-creds.sh",
+  "args": ["/path/to/oura-mcp/.venv/bin/python", "/path/to/oura-mcp/oura_server.py"]
+}
+```
+
+## Host it for Claude on web and mobile (Fly.io)
+
+```bash
+cp fly.example.toml fly.toml          # set your app name and PUBLIC_URL
+fly apps create <app-name>
+fly volumes create oura_data -a <app-name> -r sjc -s 1 -y
+```
+
+Set these as Fly secrets (`fly secrets set NAME=value`, or `fly secrets import` from stdin so
+values stay out of your shell history):
+
+| Secret | Value |
+|---|---|
+| `OURA_CLIENT_ID`, `OURA_CLIENT_SECRET` | Your Oura app credentials |
+| `MCP_PASSWORD` | A long password for the connector's sign-in page (12+ characters) |
+| `OURA_TOKENS_SEED` | The contents of `~/.oura_tokens.json`, once, to seed the server's disk |
+
+Then deploy and remove the seed:
+
+```bash
 fly deploy --ha=false
 fly secrets unset OURA_TOKENS_SEED
 ```
 
-Then in Claude: **Settings → Connectors → Add custom connector**, URL `https://<app-name>.fly.dev/mcp`.
+`--ha=false` keeps it to one machine, since a second machine would hold its own copy of the
+single-use tokens. The machine sleeps when idle and wakes on the next request.
 
-Run only one copy (local *or* remote) against a given Oura sign-in: Oura refresh tokens are
-single-use, so two copies would invalidate each other.
+Finally, in Claude go to **Settings → Connectors → Add custom connector**, enter
+`https://<app-name>.fly.dev/mcp`, and sign in with your `MCP_PASSWORD`.
 
-## Notes
+> Once the remote server holds your tokens, remove the local entry from Claude Desktop. The
+> connector works there too, and two copies refreshing the same tokens will break each other.
 
-- `mcp` is pinned below 2.0; 2.x renamed `FastMCP` to `MCPServer`.
+## Development
+
+```bash
+.venv/bin/pip install -r requirements-dev.txt
+.venv/bin/pytest
+```
+
+The tests run offline against a fake Oura API, so they need no credentials. They cover the
+sign-in flow, lockout, token rotation, refresh safety, pagination, error messages and every
+tool's output. GitHub Actions runs them on every push and pull request.
+
+## Limitations
+
+- **Single user.** One set of Oura tokens and one connector password. There are no accounts.
+- **Pinned to `mcp` 1.x.** Version 2 renamed `FastMCP` to `MCPServer`, and an upgrade is planned.
+- **macOS-centric local setup** (the Keychain wrapper). On other systems, export
+  `OURA_CLIENT_ID` and `OURA_CLIENT_SECRET` yourself.
+
+## Security
+
+See [SECURITY.md](SECURITY.md) to report a problem privately.
+
+## License
+
+[MIT](LICENSE)

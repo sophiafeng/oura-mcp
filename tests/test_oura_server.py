@@ -79,3 +79,100 @@ def test_seed_tokens_writes_once(tmp_path, monkeypatch):
     oura_server.save({"access_token": "newer", "refresh_token": "r2"})
     oura_server.seed_tokens()  # must not overwrite newer tokens with the stale seed
     assert json.loads(oura_server.TOKEN_FILE.read_text())["access_token"] == "newer"
+
+
+# ---- new tools, pagination and friendly errors ----
+
+def route(oura, path, response):
+    """Make the fake Oura answer `path` with a fixed response (status, json or text)."""
+    original = oura.handler
+    async def handler(request):
+        if request.url.path.endswith("/" + path):
+            status, body = response(request) if callable(response) else response
+            if isinstance(body, str):
+                return httpx.Response(status, text=body)
+            return httpx.Response(status, json=body)
+        return await original(request)
+    oura.handler = handler
+
+
+async def test_pagination_follows_next_token(oura):
+    def pages(request):
+        if "next_token" in request.url.params:
+            return 200, {"data": [{"day": "2026-12-20", "score": 80}]}
+        return 200, {"data": [{"day": "2026-12-19", "score": 90}], "next_token": "p2"}
+    route(oura, "daily_sleep", pages)
+    assert [r["day"] for r in await oura_server.get_sleep("2026-12-19", "2026-12-20")] == ["2026-12-19", "2026-12-20"]
+
+
+async def test_missing_scope_does_not_refresh(oura):
+    route(oura, "daily_spo2", (401, '{"detail":"Token is not authorized access spo2 scope."}'))
+    with pytest.raises(oura_server.OuraError, match="permission"):
+        await oura_server.get_spo2("2026-12-19", "2026-12-20")
+    assert oura.refresh_calls == 0  # refresh tokens are single-use: never waste one
+
+
+async def test_revoked_sign_in_gives_clear_message(oura):
+    oura.valid_token = "expired"
+    oura.refresh_token = "something-else"  # refresh will be rejected too
+    with pytest.raises(oura_server.OuraError, match="sign-in has expired"):
+        await oura_server.get_sleep("2026-12-19", "2026-12-20")
+
+
+async def test_rate_limit_and_outage_messages(oura):
+    route(oura, "daily_sleep", (429, {}))
+    with pytest.raises(oura_server.OuraError, match="rate limit"):
+        await oura_server.get_sleep("2026-12-19", "2026-12-20")
+    route(oura, "daily_readiness", (503, {}))
+    with pytest.raises(oura_server.OuraError, match="having problems"):
+        await oura_server.get_readiness("2026-12-19", "2026-12-20")
+
+
+async def test_network_failure_message(oura):
+    async def boom(request):
+        raise httpx.ConnectError("down")
+    oura.handler = boom
+    with pytest.raises(oura_server.OuraError, match="Couldn't reach"):
+        await oura_server.get_sleep("2026-12-19", "2026-12-20")
+
+
+@pytest.mark.parametrize("start,end,msg", [("2026-13-01", "2026-12-20", "YYYY-MM-DD"),
+                                           ("12/19/2026", "2026-12-20", "YYYY-MM-DD"),
+                                           ("2026-12-20", "2026-12-01", "on or before")])
+async def test_bad_dates_rejected_before_calling_oura(oura, start, end, msg):
+    with pytest.raises(oura_server.OuraError, match=msg):
+        await oura_server.get_sleep(start, end)
+
+
+async def test_not_signed_in(oura):
+    oura_server.TOKEN_FILE.unlink()
+    with pytest.raises(oura_server.OuraError, match="sign-in"):
+        await oura_server.get_sleep("2026-12-19", "2026-12-20")
+
+
+async def test_heart_rate_summarised_per_day(oura):
+    route(oura, "heartrate", (200, {"data": [
+        {"timestamp": "2026-12-19T03:00:00+00:00", "bpm": 55, "source": "rest"},
+        {"timestamp": "2026-12-19T12:00:00+00:00", "bpm": 95, "source": "awake"},
+        {"timestamp": "2026-12-20T12:00:00+00:00", "bpm": 70, "source": "awake"}]}))
+    assert await oura_server.get_heart_rate("2026-12-19", "2026-12-20") == [
+        {"day": "2026-12-19", "min_bpm": 55, "avg_bpm": 75, "max_bpm": 95, "lowest_resting_bpm": 55, "readings": 2},
+        {"day": "2026-12-20", "min_bpm": 70, "avg_bpm": 70, "max_bpm": 70, "lowest_resting_bpm": None, "readings": 1}]
+
+
+async def test_sleep_details_in_minutes(oura):
+    route(oura, "sleep", (200, {"data": [{"day": "2026-12-19", "type": "long_sleep",
+        "total_sleep_duration": 27000, "deep_sleep_duration": 5400, "rem_sleep_duration": 6000,
+        "light_sleep_duration": 15600, "efficiency": 91, "average_hrv": 40}]}))
+    [row] = await oura_server.get_sleep_details("2026-12-19", "2026-12-19")
+    assert (row["total_sleep_min"], row["deep_min"], row["rem_min"], row["light_min"]) == (450, 90, 100, 260)
+    assert row["efficiency_pct"] == 91 and row["average_hrv"] == 40
+
+
+async def test_workouts_stress_spo2_shapes(oura):
+    route(oura, "workout", (200, {"data": [{"day": "2026-12-19", "activity": "walking", "calories": 40, "distance": 1100}]}))
+    route(oura, "daily_stress", (200, {"data": [{"day": "2026-12-19", "stress_high": 3600, "recovery_high": 900, "day_summary": "normal"}]}))
+    route(oura, "daily_spo2", (200, {"data": [{"day": "2026-12-19", "spo2_percentage": {"average": 97.1}, "breathing_disturbance_index": 3}]}))
+    assert (await oura_server.get_workouts("2026-12-19", "2026-12-19"))[0]["distance_m"] == 1100
+    assert (await oura_server.get_stress("2026-12-19", "2026-12-19"))[0]["stress_high_min"] == 60
+    assert (await oura_server.get_spo2("2026-12-19", "2026-12-19"))[0]["spo2_avg_pct"] == 97.1
